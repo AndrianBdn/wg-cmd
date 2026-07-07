@@ -82,6 +82,11 @@ func (s *Settings) applyCommandLine() {
 	}
 
 	arg := args[0]
+	if arg == "help" || arg == "-h" || arg == "-help" || arg == "--help" {
+		s.cliCommand = "help"
+		return
+	}
+
 	if arg == "make" {
 		s.cliCommand = "make"
 		return

@@ -34,7 +34,7 @@ func NewApp() *App {
 		Settings: settings,
 	}
 
-	if settings.cliCommand == "update-systemd-unit" {
+	if settings.cliCommand == "update-systemd-unit" || settings.cliCommand == "help" {
 		// needs no interface state; skip loading and wizard checks so their
 		// error exits can't shadow the command
 		return &a
@@ -74,6 +74,11 @@ func NewApp() *App {
 }
 
 func (a *App) RunCli() {
+	if a.Settings.cliCommand == "help" {
+		printUsage()
+		os.Exit(0)
+	}
+
 	if a.Settings.cliCommand == "update-systemd-unit" {
 		iface := a.Settings.cliArg
 		if !regexp.MustCompile(`^wg\d{1,4}$`).MatchString(iface) {
@@ -101,6 +106,35 @@ func (a *App) RunCli() {
 		fmt.Printf("Successfully wrote WireGuard config to %s\n", path)
 		os.Exit(0)
 	}
+}
+
+func printUsage() {
+	bin := filepath.Base(os.Args[0])
+	fmt.Printf(`WG Commander — TUI for managing WireGuard configuration
+
+Usage:
+  %[1]s
+        Open the management TUI for the default interface
+        (or the setup wizard on first run)
+
+  %[1]s new
+        Start the wizard to configure a new interface
+
+  %[1]s <wg-interface>
+        Open the TUI for a specific interface (e.g. wg0)
+
+  %[1]s <wg-interface> make
+        Generate the WireGuard config without showing the UI
+
+  %[1]s update-systemd-unit <wg-interface>
+        Upgrade the systemd unit created by older versions so config
+        changes apply via wg syncconf (no interface restart)
+
+  %[1]s help
+        Show this help (also -h, -help, --help)
+
+Configuration is read from ~/.config/wg-cmd/config.toml
+`, bin)
 }
 
 func (a *App) LoadInterface(ifName string) error {
