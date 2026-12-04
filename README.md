@@ -81,9 +81,17 @@ Run `wg-cmd <wg-interface>` to switch to specific interface (must be created bef
 
 Run `wg-cmd <wg-interface> make` to generate Wireguard configuration without showing UI.
 
-Run `wg-cmd update-systemd-unit <wg-interface>` to upgrade the systemd unit created by
-older versions: the new unit applies config changes with `wg syncconf` instead of
-restarting the interface, so existing tunnel connections (e.g. SSH over the VPN) survive edits.
+Run `wg-cmd install-systemd-unit <wg-interface>` to install the systemd units
+(`wgc-<interface>.path` + `wgc-<interface>.service`) that apply every config change to the
+live interface with `wg syncconf`, so existing tunnel connections (e.g. SSH over the VPN)
+survive edits. The setup wizard installs them for you; run this command to upgrade units
+created by older versions (which restarted the interface), or when the interface was set up
+without the wizard (e.g. `wgc-*` directory restored from a backup and started with
+`wg-quick@<interface>`). `update-systemd-unit` is an alias.
+
+If the interface is up but `wgc-<interface>.path` is not active, WG Commander applies
+the change itself with `wg syncconf` after saving (needs root), and reports an error
+instead of silently leaving the live interface out of date.
 
 ### Configuration 
 

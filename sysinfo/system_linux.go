@@ -181,9 +181,6 @@ func createSystemdTargetService(iface, wgdir string) error {
 }
 
 func reloadAndEnableSystemdStuff(iface string) error {
-	pathName := pathNameForInterface(iface)
-	targetServiceName := serviceNameForInterface(iface)
-
 	// systemctl daemon-reload
 	cmd := exec.Command("systemctl", "daemon-reload")
 	if err := cmd.Run(); err != nil {
@@ -202,8 +199,16 @@ func reloadAndEnableSystemdStuff(iface string) error {
 		return fmt.Errorf("failed to start %s: %w", wgqSrv, err)
 	}
 
-	// systemctl enable wgc-<iface>-restart.service
-	cmd = exec.Command("systemctl", "enable", pathName, targetServiceName)
+	return enableAndStartWatcher(iface)
+}
+
+// enableAndStartWatcher enables and starts wgc-<iface>.path and its target
+// service, so every rewrite of <iface>.conf is applied to the live interface.
+func enableAndStartWatcher(iface string) error {
+	pathName := pathNameForInterface(iface)
+	targetServiceName := serviceNameForInterface(iface)
+
+	cmd := exec.Command("systemctl", "enable", pathName, targetServiceName)
 	stdout := &bytes.Buffer{}
 	stderr := &bytes.Buffer{}
 	cmd.Stdout = stdout
@@ -216,22 +221,23 @@ func reloadAndEnableSystemdStuff(iface string) error {
 		return fmt.Errorf("failed to enable %s,%s: %w", pathName, targetServiceName, err)
 	}
 
-	// systemctl start wgc-<iface>-restart.service
 	cmd = exec.Command("systemctl", "start", pathName, targetServiceName)
-	err := cmd.Run()
-	if err != nil {
-		return fmt.Errorf("failed to start %s,%s: %w", pathName, targetServiceName, err)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("failed to start %s,%s: %w: %s", pathName, targetServiceName, err, bytes.TrimSpace(out))
 	}
 
 	return nil
 }
 
-// UpdateSystemdUnit rewrites an existing wgc-<iface> service with the current
-// template (syncconf instead of restart) and reloads systemd.
-func UpdateSystemdUnit(iface, wgdir string) error {
-	unitPath := filepath.Join("/etc/systemd/system", serviceNameForInterface(iface))
-	if _, err := os.Stat(unitPath); err != nil {
-		return fmt.Errorf("no unit at %s (was it created by the setup wizard?): %w", unitPath, err)
+// InstallSystemdUnits writes wgc-<iface>.path and wgc-<iface>.service from
+// the current templates (overwriting older ones), reloads systemd, and enables
+// and starts them. Use it to upgrade units made by older versions, or to add
+// them to an interface that was set up without the wizard (e.g. restored from
+// a backup), where peer edits would otherwise never reach the live interface.
+// It does not touch wg-quick@<iface>.service.
+func InstallSystemdUnits(iface, wgdir string) error {
+	if err := createSystemdPathForInterface(iface, wgdir); err != nil {
+		return err
 	}
 	if err := createSystemdTargetService(iface, wgdir); err != nil {
 		return err
@@ -240,7 +246,53 @@ func UpdateSystemdUnit(iface, wgdir string) error {
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to reload systemd: %w", err)
 	}
-	return nil
+	return enableAndStartWatcher(iface)
+}
+
+// WatcherActive reports whether wgc-<iface>.path is active, i.e. whether
+// systemd will apply the next rewrite of <iface>.conf to the live interface.
+func WatcherActive(iface string) bool {
+	systemctl := binPath("systemctl")
+	if systemctl == "" {
+		return false
+	}
+	return exec.Command(systemctl, "is-active", "--quiet", pathNameForInterface(iface)).Run() == nil
+}
+
+// ApplyIfUnwatched applies wgConf to the live interface with wg syncconf when
+// nothing else will: the interface is up but wgc-<iface>.path is not active.
+// It returns true if it applied the config. If the interface is down there is
+// nothing to apply (wg-quick reads the file when it starts).
+func ApplyIfUnwatched(iface, wgConf string) (bool, error) {
+	if WatcherActive(iface) || !NetworkInterfaceExists(iface) {
+		return false, nil
+	}
+	hint := fmt.Sprintf("to apply edits automatically, run \"wg-cmd install-systemd-unit %s\" as root", iface)
+	if !IsRoot() {
+		return false, fmt.Errorf("%s is up but %s is not active, and applying the change needs root; "+
+			"run \"wg syncconf %s <(wg-quick strip %s)\" as root, or %s",
+			iface, pathNameForInterface(iface), iface, wgConf, hint)
+	}
+
+	// Strip into a buffer instead of piping: if wg-quick strip failed, a pipe
+	// would feed wg syncconf an empty config, which removes every peer.
+	stderr := &bytes.Buffer{}
+	strip := exec.Command("wg-quick", "strip", wgConf)
+	strip.Stderr = stderr
+	stripped, err := strip.Output()
+	if err != nil {
+		return false, fmt.Errorf("wg-quick strip %s: %w: %s", wgConf, err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	if len(bytes.TrimSpace(stripped)) == 0 {
+		return false, fmt.Errorf("wg-quick strip %s returned an empty config; not applying it", wgConf)
+	}
+
+	sync := exec.Command("wg", "syncconf", iface, "/dev/stdin")
+	sync.Stdin = bytes.NewReader(stripped)
+	if out, err := sync.CombinedOutput(); err != nil {
+		return false, fmt.Errorf("wg syncconf %s: %w: %s; %s", iface, err, bytes.TrimSpace(out), hint)
+	}
+	return true, nil
 }
 
 func CreateSystemdStuff(iface, wgdir string) error {

@@ -253,7 +253,7 @@ func (m MainScreen) DeletePeer() (tea.Model, tea.Cmd) {
 func (m MainScreen) ReallyAddPeer(name string) MainScreen {
 	err := m.app.State.AddPeer(name)
 	if err == nil {
-		_, err = m.app.GenerateWireguardConfig()
+		_, _, err = m.app.SaveWireguardConfig()
 	}
 	m.dialog = nil
 	if err != nil {
@@ -267,7 +267,7 @@ func (m MainScreen) ReallyAddPeer(name string) MainScreen {
 func (m MainScreen) ReallyRenamePeer(ipNum int, newName string) MainScreen {
 	err := m.app.State.RenamePeer(ipNum, newName)
 	if err == nil {
-		_, err = m.app.GenerateWireguardConfig()
+		_, _, err = m.app.SaveWireguardConfig()
 	}
 	m.dialog = nil
 	if err != nil {
@@ -290,7 +290,7 @@ func (m MainScreen) ReallyDeletePeer() MainScreen {
 		err := m.app.State.DeletePeer(peer.GetIPNumber())
 		if err == nil {
 			m.table.DeleteSelectedRow()
-			_, err = m.app.GenerateWireguardConfig()
+			_, _, err = m.app.SaveWireguardConfig()
 		}
 		if err != nil {
 			log.Println("Error deleting peer", err)

@@ -92,8 +92,8 @@ func (s *Settings) applyCommandLine() {
 		return
 	}
 
-	if arg == "update-systemd-unit" {
-		s.cliCommand = "update-systemd-unit"
+	if arg == "install-systemd-unit" || arg == "update-systemd-unit" {
+		s.cliCommand = "install-systemd-unit"
 		if len(args) > 1 {
 			s.cliArg = args[1]
 		}

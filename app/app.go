@@ -34,7 +34,7 @@ func NewApp() *App {
 		Settings: settings,
 	}
 
-	if settings.cliCommand == "update-systemd-unit" || settings.cliCommand == "help" {
+	if settings.cliCommand == "install-systemd-unit" || settings.cliCommand == "help" {
 		// needs no interface state; skip loading and wizard checks so their
 		// error exits can't shadow the command
 		return &a
@@ -79,17 +79,18 @@ func (a *App) RunCli() {
 		os.Exit(0)
 	}
 
-	if a.Settings.cliCommand == "update-systemd-unit" {
+	if a.Settings.cliCommand == "install-systemd-unit" {
 		iface := a.Settings.cliArg
 		if !regexp.MustCompile(`^wg\d{1,4}$`).MatchString(iface) {
-			fmt.Printf("Usage: %s update-systemd-unit <wg-interface>\n", os.Args[0])
+			fmt.Printf("Usage: %s install-systemd-unit <wg-interface>\n", os.Args[0])
 			os.Exit(1)
 		}
-		if err := sysinfo.UpdateSystemdUnit(iface, a.Settings.WireguardDir); err != nil {
-			fmt.Println("Error updating systemd unit:", err)
+		if err := sysinfo.InstallSystemdUnits(iface, a.Settings.WireguardDir); err != nil {
+			fmt.Println("Error installing systemd units:", err)
 			os.Exit(1)
 		}
-		fmt.Printf("Updated wgc-%s.service: config changes now apply via wg syncconf (no interface restart)\n", iface)
+		fmt.Printf("Installed and started wgc-%[1]s.path + wgc-%[1]s.service: "+
+			"config changes now apply to %[1]s via wg syncconf (no interface restart)\n", iface)
 		os.Exit(0)
 	}
 
@@ -98,12 +99,17 @@ func (a *App) RunCli() {
 			fmt.Printf("No interface selected. Run \"%s <wg-interface> make\"\n", os.Args[0])
 			os.Exit(1)
 		}
-		path, err := a.GenerateWireguardConfig()
+		path, applied, err := a.SaveWireguardConfig()
+		if path != "" {
+			fmt.Printf("Successfully wrote WireGuard config to %s\n", path)
+		}
 		if err != nil {
-			fmt.Println("Error making WireGuard config:", err)
+			fmt.Println("Error:", err)
 			os.Exit(1)
 		}
-		fmt.Printf("Successfully wrote WireGuard config to %s\n", path)
+		if applied {
+			fmt.Printf("Applied to live interface %s (wg syncconf)\n", a.State.Server.Interface)
+		}
 		os.Exit(0)
 	}
 }
@@ -126,9 +132,11 @@ Usage:
   %[1]s <wg-interface> make
         Generate the WireGuard config without showing the UI
 
-  %[1]s update-systemd-unit <wg-interface>
-        Upgrade the systemd unit created by older versions so config
-        changes apply via wg syncconf (no interface restart)
+  %[1]s install-systemd-unit <wg-interface>
+        Install (or upgrade) the systemd units that apply config changes
+        to the live interface via wg syncconf (no interface restart).
+        Needed for interfaces not created by the wizard, e.g. restored
+        from a backup. "update-systemd-unit" is an alias.
 
   %[1]s help
         Show this help (also -h, -help, --help)
@@ -152,12 +160,23 @@ func (a *App) LoadInterface(ifName string) error {
 	return err
 }
 
-func (a *App) GenerateWireguardConfigLog() {
-	_, err := a.GenerateWireguardConfig()
+// SaveWireguardConfig regenerates <iface>.conf and makes sure the change
+// reaches the live interface: if no wgc-<iface>.path unit is watching the
+// file, it applies the config itself via wg syncconf. path is set whenever the
+// file was written, even if applying it failed.
+func (a *App) SaveWireguardConfig() (path string, applied bool, err error) {
+	path, err = a.GenerateWireguardConfig()
 	if err != nil {
-		// TODO: probably not the best way to handle this error
-		log.Println("Error generating config", err)
+		return "", false, err
 	}
+	applied, err = sysinfo.ApplyIfUnwatched(a.State.Server.Interface, path)
+	if err != nil {
+		return path, false, fmt.Errorf("wrote %s, but the live interface was NOT updated: %w", path, err)
+	}
+	if applied {
+		log.Println("applied", path, "to live interface via wg syncconf (no watcher unit active)")
+	}
+	return path, applied, nil
 }
 
 func (a *App) GenerateWireguardConfig() (string, error) {

@@ -61,7 +61,11 @@ func (m MainScreen) editorEvents(msg tea.Msg) (bool, tea.Model, tea.Cmd) {
 
 		// Even if we edit peer, we may need to regenerate the server config
 		// because of AddServerRoute client configuration option mainly
-		m.app.GenerateWireguardConfigLog()
+		if _, _, err := m.app.SaveWireguardConfig(); err != nil {
+			log.Println("Error saving config", err)
+			m.dialog = NewTuiDialogMsg("Error", err.Error(), true)
+			return true, m, m.dialog.Init()
+		}
 
 		return true, m, nil
 	}
